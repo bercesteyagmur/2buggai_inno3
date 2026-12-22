@@ -177,7 +177,7 @@ int JavaWebPipeline::run(const WebPipelineOptions& options, const std::vector<Co
         for (const auto& [lang, _] : c.languages) hooks.languages.insert(lang);
     }
 
-    hooks.setup = [root, components]() { return WebEnvironmentManager::setupComponents(root, components); };
+    hooks.setup = [root, components]() { return WebEnvironmentManager::setupComponents(root, components, "setup"); };
 
     hooks.check = [root, components, runtime](const std::string&) {
         std::vector<SetupStep> steps;

@@ -763,7 +763,8 @@ void WebEnvironmentManager::printSetupProblems(const std::vector<SetupStep>& ste
 }
 
 std::vector<SetupStep> WebEnvironmentManager::setupComponents(const std::string& projectPath,
-                                                              const std::vector<Component>& components) {
+                                                              const std::vector<Component>& components,
+                                                              const std::string& phase) {
     std::vector<SetupStep> steps;
     // run_capture streamt die Ausgabe schon live; nur nicht gestreamte Schritte (printOutput) hier ausgeben
     // Stages run one after the other (infrastructure -> backend -> frontend): the first failing
@@ -832,7 +833,7 @@ std::vector<SetupStep> WebEnvironmentManager::setupComponents(const std::string&
             add(fixedStep("infra " + c.path + ": läuft bereits (" + list + ")", "docker compose ps", true, running));
         } else {
             add(runStep("infra " + c.path + ": docker compose up (" + list + ")", dir,
-                        std::string("docker compose up -d ") + (waitHealthy ? "--wait " : "") + "--no-deps" + quoted));
+                        std::string("docker compose up -d ") + (waitHealthy ? "--wait " : "") + "--no-deps" + quoted, phase));
         }
     }
 
@@ -868,7 +869,7 @@ std::vector<SetupStep> WebEnvironmentManager::setupComponents(const std::string&
         }
         add(runStep("backend " + c.path + ": " + c.build + " build", dir.string(),
                     javaEnv + (maven ? tool + " -B package -DskipTests"
-                   : (hasWrapper ? tool + " --stop >/dev/null 2>&1; " : "") + tool + " build -x test -Dorg.gradle.java.home=" + ShellQuote::quote(home))));
+                   : (hasWrapper ? tool + " --stop >/dev/null 2>&1; " : "") + tool + " build -x test -Dorg.gradle.java.home=" + ShellQuote::quote(home)), phase));
     }
 
     for (const auto& c : components) {
@@ -879,8 +880,8 @@ std::vector<SetupStep> WebEnvironmentManager::setupComponents(const std::string&
 
         // npm ci braucht ein Lockfile
         const std::string install = fs::exists(fs::path(dir) / "package-lock.json") ? "npm ci" : "npm install";
-        if (add(runStep("frontend " + c.path + ": " + install, dir, install))) {
-            add(runStep("frontend " + c.path + ": npm run build", dir, "npm run build"));
+        if (add(runStep("frontend " + c.path + ": " + install, dir, install, phase))) {
+            add(runStep("frontend " + c.path + ": npm run build", dir, "npm run build", phase));
         }
     }
 

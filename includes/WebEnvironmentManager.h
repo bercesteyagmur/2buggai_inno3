@@ -43,7 +43,10 @@ public:
     static std::vector<SetupStep> setupProject(const std::string& projectPath);
 
     // Erkannte Komponenten einrichten: DB (docker compose), Backend (JDK + Maven/Gradle), Frontend (npm)
-    static std::vector<SetupStep> setupComponents(const std::string& projectPath, const std::vector<Component>& components);
+    // phase "setup": every command runs under --setup-timeout/--setup-budget (a hanging build,
+    // e.g. an old Angular CLI on a new Node.js, is stopped). Empty phase: no limit.
+    static std::vector<SetupStep> setupComponents(const std::string& projectPath, const std::vector<Component>& components,
+                                                  const std::string& phase = "");
 
     static std::vector<SetupStep> runChecks(const std::string& projectPath, bool runtime);
 
