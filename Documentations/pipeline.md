@@ -1,7 +1,9 @@
 # Pipeline: 2buggAI Debugging Tool
 
 **Project:** 2buggAI — AI-powered Debugging Tool  
-**Team:** Nikola Cvetkovic, Krystian Piotr Kedzior  
+**Team:** Nikola Cvetkovic, Krystian Piotr Kedzior, Berceste Yagmur Aslan  
+
+> **Note:** The numbered sections below describe the tool as it was built in Innovation Lab 2 (single-language projects, legacy pipeline). The extensions of Innovation Lab 3 (multi-language projects, multi-part pipelines, AI review, three AI roles) are described in the section "Innovation Lab 3 Extensions" at the end of this document and in the [README](../README.md).
 
 ---
 
@@ -322,4 +324,58 @@ $ ./buggy -g crash.cpp
 → OpenAI:   debug_report() → HTTP 200 → analysis text
 → Checklist updated if new category found
 → Output:   analysis printed to stdout
+```
+
+---
+
+## 5. Innovation Lab 3 Extensions: Multi-part Pipelines
+
+### 5.1 Pipeline selection
+
+```
+Argument parsing
+      │
+File collection (+ configuration files)
+      │
+Component detection (db / backend / frontend / services)
+      │
+      ├── Maven/Gradle backend + JS/TS frontend, no PHP ─────────► Java + Web pipeline
+      ├── Python and/or Node and/or SQL, or several services ────► Fullstack pipeline
+      ├── PHP, or JS/TS web project without Java/Python backend ─► PHP/JS web pipeline
+      └── everything else, or --stack legacy ────────────────────► Legacy pipeline (stages 1 to 13 above)
+```
+
+### 5.2 Phases of the multi-part pipelines
+
+| Phase | What happens | Time limit |
+|-------|--------------|------------|
+| 1 Setup | Every setup step once: JDK, Maven/Gradle build, `npm ci` + `npm run build`, venv + pip, `composer install`, `docker compose up` for databases. Failed steps become environment problems | `--setup-timeout` (120 s) per step, `--setup-budget` (300 s) in total |
+| 2 Checks | Every check once: `mvn compile` / Gradle `classes`, `tsc --noEmit`, `eslint`, `npm run build`, `php -l`, `compileall`, SQL dry run; tests only with `--runtime` | `--check-timeout` (60 s) per check, `--check-budget` (180 s) in total |
+| 3 Collect + AI review | Parse the check output into bugs with file and line, separate environment problems, then the AI review of up to `--max-files` (40) files of all parts in batches of `--batch-tokens` (30 000) | — |
+| 4 Fix loop | Up to `--max-bugs` (20) bugs, up to `--max-iterations` (3) attempts each; Debugger → Reviewer → Verifier; short check of the changed file | Debugger 180 s, Reviewer and Verifier 60 s per call |
+| 5 Report | JSON, Markdown, PDF; also after Ctrl+C or an error | — |
+
+### 5.3 Java + Web pipeline in detail
+
+| Hook | Backend | Frontend |
+|------|---------|----------|
+| setup | `setupComponents` with the `setup` time limits: JDK, `./mvnw` / `mvn -B package -DskipTests`, Gradle `build -x test` | `npm ci` / `npm install`, `npm run build` |
+| check | `mvn -B -q compile` or Gradle `classes` with the project's JDK | `runChecks`: type check, `npm run build` |
+| parseErrors | Maven `File.java:[l,c]`, javac `File.java:l: error:`, Kotlin `e: file:///…:l:c` | WebPipeline parser (tsc, build output) |
+| context | configuration files + a note to keep the API contract between backend and frontend consistent | same |
+
+Step names start with `backend <path>:` or `frontend <path>:`, so the parser knows which component produced an error and resolves the file path against the component folder.
+
+### 5.4 Example: injected inter-dependency bug
+
+```
+Project:  Spring Boot + Angular CRUD application
+Injected: Employee.getEmailId()/setEmailId() renamed to getEmail()/setEmail()
+          → backend sends "email", frontend reads "emailId"; both parts still build and start
+
+Legacy pipeline:      build ✓, run ✓ → "No errors remain", injected bug not found
+Java + Web pipeline:  setup ✓ (frontend build: environment problem, Node.js/OpenSSL)
+                      checks: tsc ✓, mvn compile ✓
+                      AI review: 19 files → api_contract_mismatch (critical) in employee.ts
+                      fix loop: fix applied, not verified
 ```

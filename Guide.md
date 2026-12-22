@@ -10,7 +10,7 @@ For general installation and usage, see [README.md](README.md).
 
 - Windows 10 (version 2004+) or Windows 11
 - WSL 2 with Ubuntu installed
-- An OpenAI API key (see README for setup)
+- An OpenAI API key, and for the agent pipeline also Gemini and Claude keys (see [README](README.md#api-keys))
 
 To install WSL with Ubuntu:
 
@@ -29,7 +29,7 @@ Then follow the full dependency installation steps in [README.md](README.md).
 3. Open a WSL terminal and navigate to the project:
 
 ```bash
-cd ~/2buggAI
+cd ~/projects/2buggai_inno3
 code .
 ```
 
@@ -43,7 +43,12 @@ VS Code will reopen in WSL mode. The integrated terminal runs inside Ubuntu, so 
 2. Go to **Settings → Build, Execution, Deployment → Toolchains**
 3. Click `+` and select **WSL**
 4. CLion will auto-detect the Ubuntu environment and `g++`
-5. Open the project folder (Windows path — CLion handles the WSL translation)
+5. Open the project folder through the WSL network path, for example
+   `\\wsl.localhost\Ubuntu-24.04\home\<user>\projects\2buggai_inno3`. CLion handles the WSL translation.
+6. Build in the CLion terminal (it runs inside WSL) with `make`. The project uses a Makefile, not CMake.
+
+API keys set in `~/.bashrc` are only loaded by interactive shells. If CLion run configurations do not see
+them, add the variables to the run configuration or start the tool from the CLion terminal.
 
 ---
 
@@ -64,8 +69,9 @@ When analyzing a project stored on your Windows filesystem from inside WSL, use 
 From your WSL terminal (or the VS Code / CLion integrated terminal in WSL mode):
 
 ```bash
-git clone https://github.com/bercesteyagmur/2buggAI.git
-cd 2buggAI
+mkdir -p ~/projects && cd ~/projects
+git clone https://github.com/bercesteyagmur/2buggai_inno3.git
+cd 2buggai_inno3
 make
 ```
 

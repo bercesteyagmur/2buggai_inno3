@@ -1,6 +1,8 @@
 # 2buggAI — AI-powered Debugging Tool
 
-2buggAI is a **CLI tool** written in C++ that automatically compiles, runs, debugs, and fixes source code using an AI-powered loop. It supports C, C++, Java, and Python — single files and multi-file projects.
+2buggAI is a **CLI tool** written in C++ that automatically compiles, runs, debugs, and fixes source code using an AI-powered loop. It supports C, C++, Java, Kotlin, Python, JavaScript, TypeScript, PHP and SQL — single files, multi-file projects and repositories that combine several languages (for example a Spring Boot backend with an Angular frontend, or a Python API with a React frontend and SQL migrations).
+
+For multi-language projects it also looks for **inter-dependency bugs**: bugs where the parts of a project do not fit together (a JSON field the frontend reads under another name, an endpoint path that does not exist, a wrong CORS origin). See [Which pipeline is used](#which-pipeline-is-used).
 
 ---
 
@@ -34,7 +36,17 @@ sudo apt install -y \
     default-jdk \
     maven \
     wget \
-    unzip
+    unzip \
+    python3-venv \
+    nodejs \
+    npm
+```
+
+Only needed for some project types:
+
+```bash
+sudo apt install -y php-cli composer          # PHP projects
+sudo apt install -y docker.io docker-compose-v2   # projects whose database runs with docker compose
 ```
 
 The following are installed automatically by the tool at runtime:
@@ -49,31 +61,47 @@ Python, for example, `sudo apt install python3-venv`).
 
 ---
 
-## OpenAI API Key
+## API Keys
 
-The tool requires an OpenAI API key.
+The tool works in one of two modes.
 
-1. Create an account at [platform.openai.com](https://platform.openai.com)
-2. Generate an API key under **API Keys**
-3. Add it to your shell permanently:
+**Single model (default).** One model writes the fixes and the final analysis. Only an OpenAI API key is
+needed:
 
 ```bash
 echo 'export OPENAI_API_KEY="sk-proj-YOUR_KEY_HERE"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-Verify it is set:
+**Agent pipeline with three roles.** Every fix attempt goes through three models: the **Debugger** writes
+the fix, the **Reviewer** checks it and the **Verifier** accepts or rejects it. The pipeline is switched on
+as soon as any `BUGGAI_*` variable is set:
+
 ```bash
-echo $OPENAI_API_KEY
+echo 'export GEMINI_API_KEY="YOUR_GEMINI_KEY"'  >> ~/.bashrc
+echo 'export GEMINI_MODEL="gemini-model-name"'  >> ~/.bashrc
+echo 'export CLAUDE_API_KEY="YOUR_CLAUDE_KEY"'  >> ~/.bashrc
+echo 'export OPENAI_API_KEY="YOUR_OPENAI_KEY"'  >> ~/.bashrc
+echo 'export BUGGAI_DEBUGGER=gemini'            >> ~/.bashrc   # default: gemini
+echo 'export BUGGAI_REVIEWER=claude'            >> ~/.bashrc   # default: claude
+echo 'export BUGGAI_VERIFIER=openai'            >> ~/.bashrc   # default: openai
+source ~/.bashrc
 ```
+
+Missing keys or models are reported at the start of the run. `BUGGAI_PIPELINE=off` forces the single-model
+mode. All variables are listed under [Configuration](#configuration).
+
+Every request costs money at the provider. The agent pipeline sends three requests per fix attempt, and the
+AI review of a multi-language project reads up to 40 files, so one run can use tens of thousands of tokens.
+Check your credit balance before long test series: when it is used up, the provider answers `HTTP 429`.
 
 ---
 
 ## Build
 
 ```bash
-git clone https://github.com/bercesteyagmur/2buggAI.git
-cd 2buggAI
+git clone https://github.com/bercesteyagmur/2buggai_inno3.git
+cd 2buggai_inno3
 make
 ```
 
@@ -110,6 +138,18 @@ The Makefile requires `g++` with C++20 support and `libcurl`. Both are provided 
 | `--pdf-per-iteration` | Also write one PDF after every fix iteration |
 | `--pdf-dir <dir>` | Write the PDFs into this folder instead of next to the JSON file |
 | `--run-timeout <sec>` | Time limit for each run of the target program (default `120`, `0` = no limit). A server that is still running at the limit is stopped and counted as a timeout, not as a crash (the report tells the final analysis it is no error). A Spring Boot JAR is stopped as soon as it logs `Started <Class> in ...` and counts as success |
+| `--runtime` | Also run the tests of multi-part projects (pytest, jest, vitest, PHP tests). Default: off, only syntax, lint, type and SQL checks |
+| `--auto-install` | Setup may install missing tools (apt, NodeSource, database servers). Default: try once and report what is missing |
+| `--setup-timeout <sec>` | Time limit per setup command, e.g. `pip`, `npm ci`, `mvn package` (default `120`) |
+| `--setup-budget <sec>` | Time budget of all setup commands together (default `300`) |
+| `--check-timeout <sec>` | Time limit per check, e.g. `tsc`, `compileall`, `mvn compile` (default `60`) |
+| `--check-budget <sec>` | Time budget of all checks together (default `180`) |
+| `--no-ai-review` | No AI review of the source code, only bugs found by the checks go into the fix loop |
+| `--max-files <n>` | Files read by the AI review (default `40`) |
+| `--batch-tokens <n>` | Estimated tokens per AI review request (default `30000`) |
+| `--max-bugs <n>` | Bugs that go into the fix loop (default `20`) |
+| `--max-iterations <n>` | Fix attempts per bug in the multi-part pipelines (default `3`) |
+| `--report-format <list>` | Report formats, comma-separated: `md,json,pdf` (default: all) |
 | `--api-url <url>` | Override OpenAI API base URL |
 | `--api-token <token>` | Set OpenAI API key via CLI |
 | `--` | Arguments after `--` are forwarded to the target program |
@@ -163,6 +203,74 @@ Source path
 
 The tool reads source files from disk before each fix attempt, fully rebuilds the project after every applied fix, and re-detects errors from the real output — not from AI-reported state. This makes the loop reliable even when multiple bugs interact.
 
+This is the flow of the **legacy pipeline** (single-language projects). Projects with several parts go
+through one of the multi-part pipelines below.
+
+### Which pipeline is used
+
+After collecting the files, the tool detects the components of the project (see
+[Component detection](#component-detection)) and picks one of four pipelines:
+
+| Project | Pipeline | Report name |
+|---------|----------|-------------|
+| Java/Kotlin backend (Maven or Gradle) **and** a JS/TS frontend (Angular, React, ...) | Java + Web pipeline | `java_web` |
+| Python backend and/or JS/TS frontend and/or SQL, or several docker-compose services | Fullstack (stack) pipeline | `fullstack` |
+| PHP project (`composer.json`) or a JavaScript/TypeScript web project without a Java or Python backend | PHP/JS web pipeline | `php_js` |
+| Everything else: single-language C, C++, Java, Kotlin or Python projects | Legacy pipeline | `legacy (<language>)` |
+
+`--stack legacy` forces the legacy pipeline for every project.
+
+The three multi-part pipelines share one loop (`WebPipeline::runWithHooks`) with five phases:
+
+```
+PHASE 1  Setup     every setup step once, with time limits (JDK, Maven/Gradle, npm ci, venv, composer, docker compose)
+PHASE 2  Checks    every check once, with time limits (compiler, tsc, eslint, php -l, SQL dry run, tests with --runtime)
+PHASE 3  Collect   errors with file + line from the checks, environment problems apart,
+                   then the AI review reads the source files of ALL parts together
+PHASE 4  Fix loop  one bug after the other, Debugger / Reviewer / Verifier, a short check of the changed file
+PHASE 5  Report    JSON, Markdown and PDF, also after Ctrl+C or an error (partial report)
+```
+
+Environment problems (a JDK, Node or PHP version that does not fit, a database that is not reachable, a build
+that hits the time limit) are listed in the report but never go into the fix loop, because they cannot be
+fixed in the code.
+
+### Java + Web projects (Spring Boot + Angular / React)
+
+Before this pipeline existed, a project with a Java backend and a frontend was handled by the legacy pipeline,
+because its main language is Java. The legacy pipeline only builds and runs the backend: the frontend was not
+checked, there was no AI review, and when nothing failed the final analysis got no source code. Bugs between
+backend and frontend do not cause compile or runtime errors, so they were never found.
+
+The Java + Web pipeline is used when the component detection finds a Maven/Gradle backend and a frontend and
+the project is no PHP project:
+
+| Phase | Backend (Java / Kotlin) | Frontend (JS / TS) |
+|-------|-------------------------|--------------------|
+| Setup | JDK from the project, `./mvnw` / `mvn -B package -DskipTests` or Gradle `build -x test` | `npm ci` (or `npm install`), `npm run build` |
+| Checks | `mvn -B -q compile` or Gradle `classes` | TypeScript type check (`tsc --noEmit`), `npm run build`, tests with `--runtime` |
+| Errors | javac / Maven (`File.java:[12,5] ...`) and Kotlin (`e: file:///…/Main.kt:4:22 ...`) messages | tsc, eslint, build output |
+
+- The setup runs under `--setup-timeout` / `--setup-budget`. An old Angular CLI on Node.js 17 or newer stops
+  with `error:0308010C:digital envelope routines::unsupported` and may hang; the step is stopped at the time
+  limit and reported as an environment problem (workaround: `NODE_OPTIONS=--openssl-legacy-provider`).
+- The AI review reads the Java and the TypeScript files in one request, so it can compare both sides:
+  JSON field names (Jackson takes them from the getter and setter names), endpoint paths and HTTP methods,
+  request and response types, CORS origins, ports and API base URLs.
+- Every fix request also gets the configuration files of the project (`application*.properties/yml`,
+  `bootstrap*.properties/yml`, `package.json`, `tsconfig.json`, `proxy.conf.*`, `docker-compose*.yml`, at most
+  30 KB each) and a note to keep the contract between backend and frontend consistent.
+- The report lists the components and the configuration files under `stack`.
+
+Known limits:
+- Fixes in `.java` and `.ts` files are applied but marked *not verified*: there is no single-file check for
+  these types yet. Check every change with `git diff`.
+- The AI review does not read HTML templates. A fix that renames a field in a TypeScript model may leave the
+  old name in the Angular templates.
+- The AI review can report possible risks that are no bugs in the current code (false positives).
+- When the AI review fails (for example because the API credits are used up), the summary still says
+  `completed`. Check `AI-Review: Status` in the report.
+
 ---
 
 ## Supported languages
@@ -172,7 +280,11 @@ The tool reads source files from disk before each fix attempt, fully rebuilds th
 | C | `gcc -g` | GDB | single & multi-file with include dirs |
 | C++ | `g++ -g` | GDB | single & multi-file with include dirs |
 | Java | `javac` / `mvn` / `gradle` | JDB | auto-detects Plain, Maven, Gradle, Spring Boot |
+| Kotlin | `gradle` / `mvn` | — | shares the Java build and run flow, see [Kotlin](#kotlin-spring-boot--gradle) |
 | Python | — | PDB | auto venv + dependency install from imports |
+| JavaScript / TypeScript | `npm` / `pnpm` / `yarn` | — | `tsc`, `eslint`, `jest` / `vitest`; Angular, React, Vue |
+| PHP | `composer` | — | `php -l`, `phpstan` when installed, PHP tests with `--runtime` |
+| SQL | — | — | dry run in an in-memory SQLite database, `alembic`, `sqlfluff`, Flyway / Liquibase messages |
 
 ### Java project type detection
 
@@ -211,11 +323,12 @@ If a Java/Kotlin backend or an Angular/React frontend is detected (PHP projects 
 
 ### Quality gate and build files
 - If a build fails only in quality tasks (`spotbugs*`, `checkstyle*`, `pmd*`, `spotlessCheck`, `sonar*`, `jacoco*Verification`, `detekt`, `ktlint`; Maven: the same plugins' goals), `ErrorDetection` reports `quality_gate_failure` instead of the tool's messages. It is not a code bug: no fix attempt, the build is repeated without those tasks (`./gradlew -x <task>`, Maven `-D<plugin>.skip=true`). If it compiles and the tests run, the project counts as successful; the note `quality gate failed: <task>, Report: <path>` is in the fix report and in the JSON (`quality_gate`).
-- The debugger may only change `build.gradle(.kts)`, `settings.gradle(.kts)`, `pom.xml`, `gradle.properties`, `docker-compose*`, `Dockerfile*`, `package.json`, `package-lock.json`, `tsconfig*.json`, `angular.json`, `vite/webpack.config.*`, `application*.properties/yml` if the error output names exactly that file with a line (`Build file '…/build.gradle' line: 12`, `pom.xml @ line 5`, `Dockerfile:7`). Other proposals are discarded without using up an attempt (after 3 discarded proposals the error is given up). The check runs right after the Debugger answer, before Reviewer and Verifier, so a discarded proposal costs no further model calls. Exception: for `missing_main_manifest`, `class_not_found` and `jdbc_driver_missing` the fix lies in `pom.xml` / `build.gradle(.kts)`, which are allowed there. Only the Java/Kotlin/TypeScript/SQL fix loop in `main.cpp` uses this rule, not WebPipeline/StackPipeline.
+- The debugger may only change `build.gradle(.kts)`, `settings.gradle(.kts)`, `pom.xml`, `gradle.properties`, `docker-compose*`, `Dockerfile*`, `package.json`, `package-lock.json`, `tsconfig*.json`, `angular.json`, `vite/webpack.config.*`, `application*.properties/yml` if the error output names exactly that file with a line (`Build file '…/build.gradle' line: 12`, `pom.xml @ line 5`, `Dockerfile:7`). Other proposals are discarded without using up an attempt (after 3 discarded proposals the error is given up). The check runs right after the Debugger answer, before Reviewer and Verifier, so a discarded proposal costs no further model calls. Exception: for `missing_main_manifest`, `class_not_found` and `jdbc_driver_missing` the fix lies in `pom.xml` / `build.gradle(.kts)`, which are allowed there. Only the Java/Kotlin/TypeScript/SQL fix loop in `main.cpp` (legacy pipeline) uses this rule, not the Java + Web, PHP/JS or fullstack pipelines.
 
 ### Tests that need Docker, final AI report
 - Testcontainers tests without a Docker daemon (`DockerClientProviderStrategy`, `Could not find a valid Docker environment`, `initializationError` together with Docker) are the environment problem `env_tests_need_docker`: no fix attempt. If only test tasks failed (the code compiled), the run prints `kompiliert, Tests brauchen Docker` and the JSON has `build_status: "compiled, tests need Docker"`.
-- The final AI report only names bugs that the log or compiler output prove. When the result is an environment problem, `quality_gate_failure` or "no errors", the JSON sent to the model carries an `analysis_scope` and no source code, and the report states just that.
+- The final AI report only names bugs that the log or compiler output prove. When the result is an environment problem, `quality_gate_failure` or "no errors", the JSON sent to the model carries an `analysis_scope` and no source code, and the report states just that. This applies to the legacy pipeline: "no errors" there means the project builds and runs, not that the code has no bugs. The multi-part pipelines always run the AI review on the source code.
+- The legacy pipeline also sends the configuration files of the project (`application*.properties/yml`, `package.json`, `tsconfig.json`, `proxy.conf.*`, `docker-compose*.yml`) with the source code, so that the model can explain errors that come from them (for example wrong database credentials). They are printed as `✓ [config] <file>` and are never compiled.
 
 ### Kotlin (Spring Boot + Gradle)
 
@@ -272,8 +385,9 @@ The root and up to three folder levels below it are searched for marker files. E
 | `docker-compose.yml` / `compose.yaml` | service names, build contexts, `depends_on`, database image |
 
 The fullstack mode is used when a Python **and** a Node component exist, or when at least two code
-components are docker-compose services or live under `services/`. C/C++, Java and PHP projects and
-single-language Python or Node projects keep their existing behaviour. The run starts with a `STACK`
+components are docker-compose services or live under `services/`. Java/Kotlin backends with a frontend use
+the [Java + Web pipeline](#java--web-projects-spring-boot--angular--react); C/C++ and single-language Java
+projects, PHP projects and single-language Python or Node projects keep their existing behaviour. The run starts with a `STACK`
 block that lists the components, their services and what depends on what.
 
 ### Checks per component
@@ -585,9 +699,17 @@ critical / high / medium / low
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
-| `OPENAI_API_KEY` | *(required)* | OpenAI API key |
+| `OPENAI_API_KEY` | *(required)* | OpenAI API key (single-model mode and final analysis) |
 | `OPENAI_BASE_URL` | `https://api.openai.com` | API base URL |
 | `OPENAI_MODEL` | `gpt-5.2` | Model used for analysis and fixes |
+| `LLM_API_KEY`, `LLM_MODEL`, `LLM_ENDPOINT` | — | Use another OpenAI-compatible provider in single-model mode instead of OpenAI |
+| `BUGGAI_PIPELINE` | on when any `BUGGAI_*` is set | `off` forces the single-model mode |
+| `BUGGAI_DEBUGGER` | `gemini` | Provider of the Debugger role: `gemini`, `claude` or `openai` |
+| `BUGGAI_REVIEWER` | `claude` | Provider of the Reviewer role |
+| `BUGGAI_VERIFIER` | `openai` | Provider of the Verifier role |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | model required | Google Gemini key and model |
+| `CLAUDE_API_KEY`, `CLAUDE_MODEL` | `claude-sonnet-5-5` | Anthropic Claude key and model |
+| `BUGGAI_GEMINI_ENDPOINT`, `BUGGAI_CLAUDE_ENDPOINT`, `BUGGAI_OPENAI_ENDPOINT` | official endpoints | Override the endpoint of a provider |
 
 ---
 
@@ -621,6 +743,11 @@ critical / high / medium / low
 | `ToolOutputParser` | Parsers for pytest, Python tracebacks, ruff / flake8 / mypy, tsc, eslint, jest / vitest, SQL |
 | `StackContext` | Selects related files of other components for a fix request |
 | `StackPipeline` | Connects the four classes above to the shared loop |
+| `JavaWebPipeline` | Java/Kotlin backend + JS/TS frontend: component setup, Maven/Gradle and frontend checks, javac/Maven/Gradle error parser, config files in the fix context |
+| `AiReview` | AI review of the source code: selects the most relevant files of all parts, builds batches, parses the findings |
+| `BugCollector` | Merges check errors and AI review findings into one bug list, separates environment problems |
+| `LlmProvider` | Connects to OpenAI, Claude and Gemini; Debugger / Reviewer / Verifier roles |
+| `RunReport` | Report of a run (setup, checks, bugs, fixes, LLM usage) as JSON, Markdown and PDF, also as partial report |
 | `PdfReportExporter` | Automatic PDF export of the JSON reports (masking, code blocks, built-in PDF writer) |
 
 ---

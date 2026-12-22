@@ -3,6 +3,8 @@
 **Project:** 2buggAI — AI-powered Debugging Tool  
 **Team:** Nikola Cvetkovic, Krystian Piotr Kedzior, Berceste Yagmur Aslan  
 
+> **Note:** The numbered sections below describe the tool as it was built in Innovation Lab 2 (single-language projects, legacy pipeline). The extensions of Innovation Lab 3 (multi-language projects, multi-part pipelines, AI review, three AI roles) are described in the section "Innovation Lab 3 Extensions" at the end of this document and in the [README](../README.md).
+
 ---
 
 ## 1. Objective
@@ -245,3 +247,58 @@ Safely quotes all file paths passed to shell commands to handle spaces and speci
 - IDE plugins
 - REST API endpoint
 - Multi-user operation
+
+---
+
+## 7. Innovation Lab 3 Extensions
+
+### 7.1 Supported languages and project types
+
+In addition to C, C++, Java and Python, the tool now handles Kotlin, JavaScript, TypeScript (Angular, React, Vue), PHP and SQL, and repositories that combine several of them (frontend, backend, database, docker-compose services).
+
+### 7.2 Pipelines
+
+After file collection and component detection, `main.cpp` selects one of four pipelines:
+
+| Pipeline | Used for | Entry point |
+|----------|----------|-------------|
+| Java + Web | Maven/Gradle backend + JS/TS frontend | `JavaWebPipeline::run` |
+| Fullstack (stack) | Python backend, Node frontend, SQL, several services | `StackPipeline::run` |
+| PHP/JS web | PHP projects and JS/TS web projects without a Java or Python backend | `WebPipeline::run` |
+| Legacy | single-language C, C++, Java, Kotlin, Python | the flow in sections 2 to 4 |
+
+The three multi-part pipelines share `WebPipeline::runWithHooks`. Each pipeline only provides *hooks*: how to set up the project, which checks to run, how to parse the tool output, which related files a fix request gets, and what to add to the report.
+
+```
+main.cpp ──► component detection ──► pipeline selection
+                                          │
+          ┌───────────────┬───────────────┼────────────────┐
+          ▼               ▼               ▼                ▼
+   JavaWebPipeline   StackPipeline    WebPipeline       legacy flow
+          └───────────────┴───────────────┘
+                          ▼
+             WebPipeline::runWithHooks
+   Setup → Checks → Collect + AI review → Fix loop → Report
+```
+
+### 7.3 New components
+
+| Component | Responsibility |
+|-----------|----------------|
+| `StackDetector` | Finds the components of a fullstack repository and the dependencies between them, reads `.buggai.json` |
+| `StackToolchain` | Setup, build, lint and test commands per component, with time limits |
+| `ToolOutputParser` | Parses tsc, eslint, jest, vitest, pytest, ruff, flake8, mypy, SQL and other tool output into file, line and message |
+| `StackContext` | Selects related files of other components for a fix request |
+| `StackPipeline` | Hooks for fullstack projects |
+| `JavaWebPipeline` | Hooks for Java/Kotlin backends with a JS/TS frontend: component setup with time limits, Maven/Gradle compile and frontend checks, parser for javac/Maven/Gradle messages, configuration files in the fix context |
+| `WebPipeline` | Shared five-phase loop (`runWithHooks`) and the PHP/JS hooks |
+| `WebEnvironmentManager` | Setup of PHP and JS projects, JDK selection, Maven/Gradle, npm, docker compose |
+| `AiReview` | Selects the source files of all parts, builds requests, parses the findings |
+| `BugCollector` | Merges check errors and AI review findings, separates environment problems |
+| `LlmProvider` | OpenAI, Claude and Gemini; Debugger, Reviewer and Verifier roles |
+| `RunReport` | Run report as JSON, Markdown and PDF, also as partial report after Ctrl+C |
+| `PdfReportExporter` | PDF export of the reports |
+
+### 7.4 Configuration files as context
+
+`FileCollector::collectConfigFiles()` collects configuration files that connect the parts of a project: Spring `application*` / `bootstrap*` files (`.properties`, `.yml`, `.yaml`), `package.json`, `tsconfig.json`, `proxy.conf.*` and `docker-compose*.yml` / `compose.y(a)ml`, at most 30 KB each. The legacy pipeline sends them with the source code; the Java + Web pipeline adds them to every fix request. They are never compiled.

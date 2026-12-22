@@ -1,7 +1,9 @@
 # Features & Functional Specification: 2buggAI
 
 **Project:** 2buggAI — AI-powered Debugging Tool  
-**Team:** Nikola Cvetkovic, Krystian Piotr Kedzior  
+**Team:** Nikola Cvetkovic, Krystian Piotr Kedzior, Berceste Yagmur Aslan  
+
+> **Note:** The numbered sections below describe the tool as it was built in Innovation Lab 2 (single-language projects, legacy pipeline). The extensions of Innovation Lab 3 (multi-language projects, multi-part pipelines, AI review, three AI roles) are described in the section "Innovation Lab 3 Extensions" at the end of this document and in the [README](../README.md).
 
 ---
 
@@ -283,3 +285,34 @@ struct OpenAIResult {
 - Performance profiling
 - Security vulnerability scanning
 - Concurrency error detection (race conditions, deadlocks)
+
+---
+
+## 6. Innovation Lab 3 Extensions
+
+### 6.1 Multi-language projects
+- Detection of all components of a project (database, backend, frontend, docker-compose services) from files such as `pom.xml`, `build.gradle(.kts)`, `package.json`, `composer.json`, `requirements.txt`, `*.sql` and `docker-compose.yml`
+- Automatic setup of every component: the right JDK, Maven or Gradle, `npm ci`, `composer install`, Python virtual environments, databases with docker compose
+- Checks for every component: compiler, `tsc`, `eslint`, `jest` / `vitest`, `php -l`, `compileall`, `pytest`, SQL dry run in an in-memory SQLite database
+- Time limits for every setup step and check (`--setup-timeout`, `--setup-budget`, `--check-timeout`, `--check-budget`)
+
+### 6.2 Inter-dependency bugs
+- **AI review:** the AI reads the source files of all parts together and reports bugs with file and line, also when no check fails
+- **Java + Web pipeline:** projects with a Java/Kotlin backend and a JS/TS frontend are checked as one project. The AI review compares both sides (JSON field names, endpoint paths, request and response types, CORS origins, ports, API base URLs)
+- **Cross-component context:** a fix request gets the related files of other components and the configuration files of the project
+- After a fix, the changed component and the components that depend on it are checked again (fullstack pipeline)
+
+### 6.3 Environment and version problems
+Problems that cannot be fixed in the code are reported separately and never go into the fix loop: a JDK, Node.js or PHP version that does not fit, a database that is not reachable, wrong database credentials, a port in use, tests that need Docker, a build that hits the time limit (for example an old Angular CLI on Node.js 17 or newer).
+
+### 6.4 Three AI roles
+Every fix attempt can go through three models: the Debugger (default Gemini) writes the fix, the Reviewer (default Claude) checks it and the Verifier (default OpenAI) accepts or rejects it. See [llm.md](llm.md).
+
+### 6.5 Reports
+Every run writes a report as JSON, Markdown and PDF. For every bug it shows the buggy code, the fixed code, the diff, the explanation and the result. A partial report is written after Ctrl+C or an error.
+
+### 6.6 Known limits
+- Fixes in `.java` and `.ts` files in the Java + Web pipeline are not verified automatically
+- The AI review does not read HTML templates
+- The AI review can report possible risks as bugs (false positives)
+- A failed AI review (for example no API credits) is only visible in the detailed report, the summary still says `completed`

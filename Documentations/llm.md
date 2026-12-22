@@ -1,7 +1,9 @@
 # LLM Integration: 2buggAI
 
 **Project:** 2buggAI — AI-powered Debugging Tool  
-**Team:** Nikola Cvetkovic, Krystian Piotr Kedzior  
+**Team:** Nikola Cvetkovic, Krystian Piotr Kedzior, Berceste Yagmur Aslan  
+
+> **Note:** The numbered sections below describe the tool as it was built in Innovation Lab 2 (single-language projects, legacy pipeline). The extensions of Innovation Lab 3 (multi-language projects, multi-part pipelines, AI review, three AI roles) are described in the section "Innovation Lab 3 Extensions" at the end of this document and in the [README](../README.md).
 
 ---
 
@@ -233,3 +235,44 @@ struct FixResult {
 | `max_output_tokens` | 4000 | Enough for full file rewrites and detailed analysis |
 | `timeout` | 60s | Prevents hanging on slow responses |
 | `model` | `gpt-5.2` (default) | Configurable via `OPENAI_MODEL` |
+
+---
+
+## 9. Innovation Lab 3 Extensions
+
+### 9.1 Providers and roles
+
+`LlmProvider` connects to three providers over their OpenAI-compatible chat completion endpoints:
+
+| Provider | Key | Model | Default model |
+|----------|-----|-------|---------------|
+| Gemini | `GEMINI_API_KEY` | `GEMINI_MODEL` | required |
+| Claude | `CLAUDE_API_KEY` | `CLAUDE_MODEL` | `claude-sonnet-5-5` |
+| OpenAI | `OPENAI_API_KEY` | `OPENAI_MODEL` | `gpt-5.2` |
+
+In the **agent pipeline** (on as soon as any `BUGGAI_*` variable is set, off with `BUGGAI_PIPELINE=off`) every fix attempt goes through three roles:
+
+| Role | Variable | Default | Task |
+|------|----------|---------|------|
+| Debugger | `BUGGAI_DEBUGGER` | `gemini` | Writes the fix and the explanations (`root_cause_explanation`, `fix_explanation`, `affected_lines`, `error_category`, `side_effects`) |
+| Reviewer | `BUGGAI_REVIEWER` | `claude` | Checks the fix (`approved`, `review_comment`) and, for cross-component errors, that the other side keeps working |
+| Verifier | `BUGGAI_VERIFIER` | `openai` | Accepts or rejects the fix |
+
+Without the agent pipeline, one model (`OPENAI_*` or `LLM_*`) does everything as in sections 1 to 8.
+
+### 9.2 AI review
+
+In the multi-part pipelines the Debugger model also reviews the source code before the fix loop. `AiReview` selects the files by priority (backend logic, then frontend logic, then the rest; tests only as context), puts them into batches of about `--batch-tokens` tokens with line numbers, and asks for findings as `{"bugs": [{file, line, severity, category, description, proposed_fix}]}`. Only findings in files of the batch with a valid line are kept.
+
+### 9.3 Error handling
+
+| Situation | Behaviour |
+|-----------|-----------|
+| HTTP 401 / 403 / 404 | Permanent: the fix loop stops, the reports are still written, exit code `2` |
+| HTTP 429 / 5xx / timeout | Retried with back-off; Debugger or Reviewer still unreachable → the loop stops, exit code `3` |
+| Verifier unreachable | The fix is applied without the Verifier; the next check decides |
+| No credits (`HTTP 429: You have no credits remaining`) | Like 429; an AI review that fails this way leaves 0 findings, so check `AI-Review: Status` in the report |
+
+### 9.4 Cost
+
+The agent pipeline sends three requests per fix attempt, and the AI review of a multi-part project reads up to 40 files. In our tests a Spring Boot + Angular project used about 37 000 tokens in the Java + Web pipeline, compared with about 2 800 tokens in the legacy pipeline.
