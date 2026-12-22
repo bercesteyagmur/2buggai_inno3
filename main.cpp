@@ -33,6 +33,7 @@
 #include "RunControl.h"
 #include "RunReport.h"
 #include "WebPipeline.h"
+#include "JavaWebPipeline.h"
 #include "StackDetector.h"
 #include "StackPipeline.h"
 #include "PdfReportExporter.h"
@@ -122,6 +123,18 @@ int main(int argc, char** argv) {
             configFiles = collector.collectConfigFiles(targetPath, parser.isRecursive());
             components = LanguageDetector::detectComponents(targetPath);
             LanguageDetector::printComponentTable(components);
+
+            // Java/Kotlin backend + JS/TS frontend: the legacy path below only builds and runs
+            // the backend, so bugs between the two parts were never looked at.
+            if (parser.getStackMode() != "legacy" && JavaWebPipeline::applies(targetPath, components)) {
+                WebPipelineOptions options;
+                options.targetPath = targetPath;
+                options.fixDescription = parser.getFixDescription();
+                options.jsonOutFile = parser.getJsonOutFile();
+                options.runtime = parser.isRuntimeUsed();
+                options.pdf = &pdfExporter;
+                return JavaWebPipeline::run(options, components);
+            }
 
             // Nur Java/Kotlin-Backends und Angular/React-SPAs; PHP-Projekte richtet die WebPipeline ein
             const bool setupNeeded = std::any_of(components.begin(), components.end(), [&](const Component& c) {
