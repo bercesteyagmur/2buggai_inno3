@@ -112,12 +112,14 @@ int main(int argc, char** argv) {
         std::vector<std::string> includeDirs;
         std::vector<Component> components;
         std::vector<SetupStep> setupSteps;
+        std::vector<std::string> configFiles;  // context only, never compiled
 
         //  FILE COLLECT
         if (fs::is_directory(targetPath)) {
             // Ordner
             files = collector.collectSourceFiles(targetPath, parser.isRecursive());
             includeDirs = collector.collectIncludeDirs(targetPath, parser.isRecursive());
+            configFiles = collector.collectConfigFiles(targetPath, parser.isRecursive());
             components = LanguageDetector::detectComponents(targetPath);
             LanguageDetector::printComponentTable(components);
 
@@ -206,8 +208,15 @@ int main(int argc, char** argv) {
             collected << content << "\n\n";
             }
 
+            for (const auto& cfg : configFiles) {
+                std::cout << "  ✓ [config] " << cfg << "\n";
+                collected << "===== FILE: " << cfg << " =====\n";
+                collected << collector.readSourceCode(cfg) << "\n\n";
+            }
+
             std::cout << "\n════════════════════════════════════════════════════════════\n";
-            std::cout << "Collected " << files.size() << " file(s) for analysis\n";
+            std::cout << "Collected " << files.size() << " file(s) + "
+                      << configFiles.size() << " config file(s) for analysis\n";
             std::cout << "════════════════════════════════════════════════════════════\n\n";
 
 
@@ -1054,6 +1063,10 @@ int main(int argc, char** argv) {
                     freshCollected << "===== FILE: " << f << " =====\n";
                     freshCollected << collector.readSourceCode(f) << "\n\n";
                 }
+                for (const auto& f : configFiles) {
+                    freshCollected << "===== FILE: " << f << " =====\n";
+                    freshCollected << collector.readSourceCode(f) << "\n\n";
+                }
                 std::string sourceCode = freshCollected.str();
 
                 FixRequest fix_req;
@@ -1284,6 +1297,10 @@ int main(int argc, char** argv) {
         if (anyFixApplied) {
             std::stringstream finalCollected;
             for (const auto& f : files) {
+                finalCollected << "===== FILE: " << f << " =====\n";
+                finalCollected << collector.readSourceCode(f) << "\n\n";
+            }
+            for (const auto& f : configFiles) {
                 finalCollected << "===== FILE: " << f << " =====\n";
                 finalCollected << collector.readSourceCode(f) << "\n\n";
             }

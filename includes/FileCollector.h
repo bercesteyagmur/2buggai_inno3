@@ -5,6 +5,7 @@
 #ifndef INC_2_BUGGY_AI_FILECOLLECTOR_H
 #define INC_2_BUGGY_AI_FILECOLLECTOR_H
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -13,10 +14,16 @@ class FileCollector {
 private:
     bool isSourceFile(const std::string& path);
     bool isJavaProjectType(const std::string& path);
+    bool isConfigFile(const std::string& path);
+    std::vector<std::string> collectMatching(const std::string& path, bool recursive,
+                                             const std::function<bool(const std::string&)>& match);
 
 public:
     static bool isBuildDirectory(const std::string& path);
     std::vector<std::string> collectSourceFiles(const std::string& path, bool recursive);
+    // Configuration files that link the parts of a project together (Spring config,
+    // package.json, dev proxy, docker-compose, ...). Not compiled, only sent as context.
+    std::vector<std::string> collectConfigFiles(const std::string& path, bool recursive);
     std::vector<std::string> collectIncludeDirs(const std::string& path, bool recursive);
     std::string collectSourceCode(const std::vector<std::string>& files);
     std::string readSourceCode(const std::string& path);

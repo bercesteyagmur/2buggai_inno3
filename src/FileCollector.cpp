@@ -46,7 +46,29 @@ bool FileCollector::isBuildDirectory(const std::string& path) {
     return false;
 }
 
-std::vector<std::string> FileCollector::collectSourceFiles(const std::string& path, bool recursive) {
+bool FileCollector::isConfigFile(const std::string& path) {
+    static const std::size_t MAX_CONFIG_BYTES = 30000;
+
+    fs::path p(path);
+    std::string name = p.filename().string();
+    std::string ext = p.extension().string();
+    auto startsWith = [&](const std::string& prefix) { return name.rfind(prefix, 0) == 0; };
+
+    bool springConfig = (startsWith("application") || startsWith("bootstrap"))
+                        && (ext == ".properties" || ext == ".yml" || ext == ".yaml");
+    bool frontendConfig = name == "package.json" || name == "tsconfig.json"
+                          || startsWith("proxy.conf");
+    bool composeConfig = startsWith("docker-compose") || name == "compose.yml" || name == "compose.yaml";
+
+    if (!springConfig && !frontendConfig && !composeConfig) return false;
+
+    std::error_code ec;
+    auto size = fs::file_size(p, ec);
+    return !ec && size <= MAX_CONFIG_BYTES;
+}
+
+std::vector<std::string> FileCollector::collectMatching(const std::string& path, bool recursive,
+                                                        const std::function<bool(const std::string&)>& match) {
     std::vector<std::string> files;
 
     if (recursive) {
@@ -60,15 +82,13 @@ std::vector<std::string> FileCollector::collectSourceFiles(const std::string& pa
                 continue;
             }
 
-            if (entry.is_regular_file()
-                && (isSourceFile(entry.path().string()) || isJavaProjectType(entry.path().string()))) {
+            if (entry.is_regular_file() && match(entry.path().string())) {
                 files.push_back(entry.path().string());
             }
         }
     } else {
         for (const auto& entry : fs::directory_iterator(path)) {
-            if (entry.is_regular_file()
-                && (isSourceFile(entry.path().string()) || isJavaProjectType(entry.path().string()))) {
+            if (entry.is_regular_file() && match(entry.path().string())) {
                 files.push_back(entry.path().string());
             }
         }
@@ -76,6 +96,18 @@ std::vector<std::string> FileCollector::collectSourceFiles(const std::string& pa
 
     std::sort(files.begin(), files.end());
     return files;
+}
+
+std::vector<std::string> FileCollector::collectSourceFiles(const std::string& path, bool recursive) {
+    return collectMatching(path, recursive, [this](const std::string& p) {
+        return isSourceFile(p) || isJavaProjectType(p);
+    });
+}
+
+std::vector<std::string> FileCollector::collectConfigFiles(const std::string& path, bool recursive) {
+    return collectMatching(path, recursive, [this](const std::string& p) {
+        return isConfigFile(p);
+    });
 }
 
 std::string FileCollector::readSourceCode(const std::string& path) {
